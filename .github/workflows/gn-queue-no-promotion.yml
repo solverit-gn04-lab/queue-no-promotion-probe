@@ -1,0 +1,54 @@
+name: GN queue no promotion probe
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+permissions: {}
+jobs:
+  gn-queue-no-promotion:
+    name: GN-queue-no-promotion
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Classify event without checkout or network
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          """Synthetic queue semantics only; never produce a positive merge_group result."""
+          import json,os,re,sys
+          OID=re.compile("[a-f0-9]{40}")
+          REPOSITORY="solverit-gn04-lab/queue-no-promotion-probe"
+          BASE="refs/heads/main"
+          def oid(v):return isinstance(v,str) and OID.fullmatch(v) is not None
+          def evaluate(event_name,event):
+              identity=event.get("repository") or {}
+              if identity.get("full_name")!=REPOSITORY or identity.get("private") is not False:
+                  return 3, {"kind":"WRONG_REPOSITORY"}
+              if event_name=="merge_group":
+                  g=event.get("merge_group") or {}
+                  if (event.get("action")!="checks_requested" or g.get("base_ref")!=BASE or
+                      not oid(g.get("base_sha")) or not oid(g.get("head_sha"))):
+                      return 3,{"kind":"UNVERIFIED_GROUP"}
+                  # Results are intentionally non-positive even for a well-formed group.
+                  return 42,{"kind":"OBSERVED_BLOCKED","base":g["base_sha"],"group":g["head_sha"]}
+              if event_name=="pull_request":
+                  p=event.get("pull_request") or {}
+                  b=p.get("base") or {}; h=p.get("head") or {}
+                  if (b.get("ref")=="main" and h.get("ref")=="fixture-one" and
+                      b.get("repo",{}).get("full_name")==REPOSITORY and
+                      h.get("repo",{}).get("full_name")==REPOSITORY and oid(h.get("sha")) and oid(b.get("sha"))):
+                      return 0,{"kind":"PR_EVENT_ONLY"}
+              return 3,{"kind":"UNEXPECTED_EVENT"}
+          
+          def main():
+              with open(os.environ["GITHUB_EVENT_PATH"],"rb") as src:
+                  event=json.load(src)
+              code,receipt=evaluate(os.environ["GITHUB_EVENT_NAME"],event)
+              print(json.dumps(receipt,sort_keys=True),flush=True)
+              raise SystemExit(code)
+          
+          if __name__=="__main__":
+              main()
+          PY
