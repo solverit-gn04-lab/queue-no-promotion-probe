@@ -1,0 +1,2 @@
+Synthetic queue observation only.
+No merge is authorized for this fixture.
